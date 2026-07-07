@@ -28,6 +28,41 @@ while the requested files, tests, or git history are missing from the isolated
 verification workspace. Public results should therefore separate "the agent
 loop returned" from "the task artifact was actually produced."
 
+## Scope Correction (2026-07): The Malformed Shapes Are a Serving-Stack Artifact
+
+A later investigation established that the "tool call emitted in a shape the
+client did not consume" failure above is **largely a capture-endpoint artifact**,
+not a general behavior of small local models. The original captures were taken on
+Ollama's **`/api/generate`** endpoint — the raw text-completion path, which takes
+no `tools` parameter and runs no tool-call parser, so it records the model's
+native tool syntax as plain text before any parser runs.
+
+On the endpoints a real client (and this proxy) actually talk to — Ollama's
+`/v1/chat/completions` or llama.cpp with `--jinja` — the server applies the
+model's chat template and parses the call before it reaches the client. The same
+models that produce "malformed" text on `/api/generate` return clean OpenAI
+`tool_calls` there. This was verified across both stacks, streaming and
+non-streaming, parallel calls included, including the `gemma4:e4b-mlx` seed model,
+with tool-call arguments reassembled from fragmented SSE deltas:
+
+| Stack / path | Result |
+| --- | --- |
+| llama.cpp `--jinja`, non-streaming | 27/27 clean (9 models) |
+| llama.cpp `--jinja`, streaming + parallel | 36/36 clean (9 models) |
+| Ollama `/v1/chat/completions`, streaming + parallel | 16/16 clean (incl. seed model) |
+| Same-model contrast (`/api/generate` vs chat) | raw json-in-content → clean `tool_calls` |
+
+Full evidence and reproduction scripts:
+[`toolcall-repair-bench/findings/`](https://github.com/cameronqj/toolcall-repair-bench/tree/main/findings).
+
+**What this means for the proxy.** Because it forwards tool turns to an upstream
+OpenAI-compatible chat endpoint, on a current Ollama/llama.cpp stack the upstream
+already parses the call and the rewriter passes it through (`valid_native_tool_call`).
+The repair path earns its keep only for **raw-completion consumers**: `/api/generate`,
+raw llama.cpp without `--jinja`, custom loops that parse model text themselves, or
+genuinely broken/older/mis-templated setups. The hypothesis and prototype results
+below remain valid *within that narrower scope* — read them accordingly.
+
 ## Key Hypothesis
 
 The model is often not completely incapable of tool use. In many cases, it emits

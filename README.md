@@ -12,6 +12,19 @@ The proxy sits between a client such as OpenCode, Aider, Continue, or a custom
 OpenAI SDK client and an upstream OpenAI-compatible local model server such as
 Ollama.
 
+> **Scope note (2026-07).** This failure mode is largely specific to
+> **raw-completion endpoints**. When the upstream is a *parsing* endpoint —
+> Ollama's `/v1/chat/completions` or llama.cpp with `--jinja` — current local
+> models return clean OpenAI `tool_calls` on their own (streaming and parallel
+> calls included), so the rewriter idles and the proxy is effectively
+> pass-through. The malformed shapes this proxy repairs come from **unparsed**
+> paths: Ollama's `/api/generate`, raw llama.cpp without `--jinja`, or custom
+> loops that consume raw model text. The companion benchmark verified this across
+> both stacks — see
+> [`toolcall-repair-bench/findings/`](https://github.com/cameronqj/toolcall-repair-bench/tree/main/findings).
+> The proxy earns its keep for raw-completion consumers; on a modern
+> chat-endpoint stack you likely do not need it.
+
 ## Status
 
 This is a working prototype, not production infrastructure.
@@ -165,6 +178,14 @@ cd toolcall-repair-bench
 > The benchmark commands above are illustrative. The authoritative, runnable
 > steps live in the `toolcall-repair-bench` README; this repo does not vendor or
 > execute the benchmark. The path it references is `../local-tool-proxy`.
+
+The benchmark's corpus was captured from Ollama's `/api/generate` (unparsed)
+regime — which is exactly the niche this proxy serves. Its
+[`findings/`](https://github.com/cameronqj/toolcall-repair-bench/tree/main/findings)
+document why that scoping matters: on parsing endpoints (`/v1/chat/completions`,
+llama.cpp `--jinja`), current models emit clean `tool_calls` and no repair layer
+is needed. Read the leaderboard as repair quality *within that raw-completion
+regime*, not as a general claim about local models.
 
 ## Quick Start
 
